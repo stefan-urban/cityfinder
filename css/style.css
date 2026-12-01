@@ -271,11 +271,53 @@ h2 { margin: 0 0 4px; font-size: 24px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid #eef2f7; }
 th { position: sticky; top: 0; background: #f7f9fb; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-soft); }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td .country-sub { color: var(--ink-soft); font-size: 12px; }
 td.zero { color: var(--guess); }
 .buttons { display: flex; gap: 10px; margin-top: 18px; }
 .buttons .primary { flex: 1; }
+
+td.friend { color: var(--ink-soft); }
+td.friend.ahead { color: var(--ink); font-weight: 700; }
+
+/* ---------- Challenge links ---------- */
+.share { margin-top: 16px; }
+.share-btn {
+  width: 100%;
+  padding: 12px 18px;
+  font-weight: 700;
+  color: var(--actual);
+  background: #e6f5ec;
+  border: 1.5px solid #bfe3cd;
+}
+.share-btn:hover { background: #d8efe1; }
+.share-box { margin-top: 10px; }
+.share-box input {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1px solid #d5dde6;
+  border-radius: 8px;
+  background: #f7f9fb;
+  color: var(--ink);
+}
+.share-status { font-size: 13px; color: var(--ink-soft); margin-top: 6px; }
+.share-status:empty { display: none; }
+
+.challenge-card {
+  text-align: left;
+  margin: -8px 0 20px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #e6f5ec;
+  border: 1.5px solid #bfe3cd;
+}
+.challenge-title { font-weight: 800; margin-bottom: 4px; }
+.challenge-desc { font-size: 14px; color: var(--ink-soft); }
+.challenge-buttons { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.challenge-buttons .primary { background: var(--actual); }
+.challenge-buttons .primary:hover { background: #17824c; }
 
 /* ---------- Main menu ---------- */
 .main-menu { text-align: center; }

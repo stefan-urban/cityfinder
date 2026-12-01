@@ -54,6 +54,10 @@
     optionsBtn: $("options-btn"), optionsBack: $("options-back"), optionsDone: $("options-done"),
     startBtn: $("start-btn"), quitBtn: $("quit-btn"), againBtn: $("again-btn"), menuBtn: $("menu-btn"),
     showCountry: $("show-country"), poolNote: $("pool-note"), bestLabel: $("best-label"),
+    challengeCard: $("challenge-card"), challengeDesc: $("challenge-desc"),
+    challengePlay: $("challenge-play"), challengeDismiss: $("challenge-dismiss"),
+    shareBtn: $("share-btn"), shareBox: $("share-box"), shareLink: $("share-link"), shareStatus: $("share-status"),
+    friendCol: $("friend-col"),
     summaryScore: $("summary-score"), summaryMax: $("summary-max"), summaryBest: $("summary-best"), summaryRows: $("summary-rows"),
   };
 
@@ -215,7 +219,9 @@
   $("zoom-reset").addEventListener("click", () => resetZoom());
 
   // ---------------------------------------------------------------- game
-  const state = { phase: "setup", rounds: [], index: 0, score: 0, timerEnd: 0, raf: 0 };
+  // cfg: the timer / hint of the running game (own settings, or a challenge's).
+  // challenge: the decoded link being played, or null for a normal game.
+  const state = { phase: "setup", rounds: [], index: 0, score: 0, timerEnd: 0, raf: 0, cfg: null, challenge: null };
 
   function shuffle(arr) {
     const a = arr.slice();
@@ -228,7 +234,20 @@
 
   function startGame() {
     const pool = CITIES.filter(POOLS[settings.pool].filter);
-    state.rounds = shuffle(pool).slice(0, settings.rounds).map((city) => ({ city, guess: null, km: null, points: 0 }));
+    beginGame(shuffle(pool).slice(0, settings.rounds), { timer: settings.timer, showCountry: settings.showCountry }, null);
+  }
+
+  function startChallenge() {
+    const ch = pendingChallenge;
+    if (!ch) return;
+    clearChallenge();
+    beginGame(ch.cities, { timer: ch.timer, showCountry: ch.showCountry }, ch);
+  }
+
+  function beginGame(cities, cfg, challenge) {
+    state.cfg = cfg;
+    state.challenge = challenge;
+    state.rounds = cities.map((city) => ({ city, guess: null, km: null, points: 0 }));
     state.index = 0;
     state.score = 0;
     el.setup.classList.add("hidden");
@@ -242,7 +261,7 @@
     const { city } = state.rounds[state.index];
     state.phase = "guessing";
     el.targetName.textContent = cityName(city);
-    el.targetCountry.textContent = settings.showCountry ? countryName(city) : "";
+    el.targetCountry.textContent = state.cfg.showCountry ? countryName(city) : "";
     el.roundLabel.textContent = `${state.index + 1} / ${state.rounds.length}`;
     el.scoreLabel.textContent = fmt(state.score);
 
@@ -265,14 +284,14 @@
   function startTimer() {
     cancelAnimationFrame(state.raf);
     el.timerFill.classList.remove("warn", "danger");
-    el.timer.classList.toggle("hidden", !settings.timer);
+    el.timer.classList.toggle("hidden", !state.cfg.timer);
     state.roundStart = performance.now();
-    const total = settings.timer * 1000;
+    const total = state.cfg.timer * 1000;
     const tick = () => {
       const elapsed = performance.now() - state.roundStart;
       const grace = elapsed < RULES.GRACE_S * 1000;
       el.prompt.classList.toggle("grace", grace);
-      if (settings.timer) {
+      if (state.cfg.timer) {
         const left = total - elapsed;
         const f = Math.max(0, Math.min(1, left / total));
         el.timerFill.style.transform = `scaleX(${f})`;
@@ -304,9 +323,9 @@
     const actual = [round.city.lon, round.city.lat];
     round.guess = overlay.guess;
     round.km = round.guess ? distanceKm(round.guess, actual) : null;
-    round.seconds = timedOut ? settings.timer : (performance.now() - state.roundStart) / 1000;
+    round.seconds = timedOut ? state.cfg.timer : (performance.now() - state.roundStart) / 1000;
     round.basePoints = pointsFor(round.km);
-    round.factor = timeFactor(round.seconds, settings.timer);
+    round.factor = timeFactor(round.seconds, state.cfg.timer);
     round.points = Math.round(round.basePoints * round.factor);
     state.score += round.points;
     el.prompt.classList.remove("grace");
@@ -355,15 +374,29 @@
     el.summaryScore.textContent = fmt(state.score);
     el.summaryMax.textContent = fmt(max);
 
-    const key = bestKey();
-    const prev = store.best[key];
-    if (prev == null || state.score > prev) {
-      store.best[key] = state.score;
-      saveStore();
-      el.summaryBest.textContent = prev == null ? t("end.first") : t("end.newBest", { score: fmt(prev) });
+    const ch = state.challenge;
+    if (ch) {
+      // Challenge games don't count towards best scores (their settings may differ);
+      // compare against the friend instead.
+      const diff = state.score - ch.score;
+      el.summaryBest.textContent = diff > 0 ? t("end.youWin", { score: fmt(ch.score), diff: fmt(diff) })
+        : diff < 0 ? t("end.youLose", { score: fmt(ch.score), diff: fmt(-diff) })
+        : t("end.tie", { score: fmt(ch.score) });
     } else {
-      el.summaryBest.textContent = t("end.best", { score: fmt(prev) });
+      const key = bestKey();
+      const prev = store.best[key];
+      if (prev == null || state.score > prev) {
+        store.best[key] = state.score;
+        saveStore();
+        el.summaryBest.textContent = prev == null ? t("end.first") : t("end.newBest", { score: fmt(prev) });
+      } else {
+        el.summaryBest.textContent = t("end.best", { score: fmt(prev) });
+      }
     }
+    el.friendCol.classList.toggle("hidden", !ch);
+    el.shareBtn.textContent = ch ? t("share.buttonBack") : t("share.button");
+    el.shareBox.classList.add("hidden");
+    el.shareStatus.textContent = "";
 
     el.summaryRows.replaceChildren(...state.rounds.map((r, i) => {
       const tr = document.createElement("tr");
@@ -383,6 +416,11 @@
       td(r.km == null ? "—" : formatKm(r.km), "num");
       td(r.guess ? `${fmt1(r.seconds)} s` : "—", "num");
       td(String(r.points), r.points === 0 ? "num zero" : "num");
+      if (ch) {
+        const fp = ch.points[i];
+        const c = td(String(fp), "num friend");
+        if (fp > r.points) c.classList.add("ahead");
+      }
       return tr;
     }));
 
@@ -418,8 +456,131 @@
     renderSetup();
   }
 
+  // ---------------------------------------------------------------- challenge links
+  // A finished game can be shared as a link that lets a friend play the same
+  // cities with the same timer and hint, and compare scores round by round.
+  // Everything lives in the URL fragment, so it works on any static host:
+  //   #challenge=1.<timer>.<hint 0|1>.<city indices>.<points per round>.<check>
+  // Indices and points are base-36, joined with "-". <check> is a hash of the
+  // cities' names, so a link made with different city data is rejected
+  // instead of silently showing other cities.
+  const CHALLENGE_VERSION = "1";
+  const TIMERS = [0, 15, 30, 60];
+  const MAX_ROUNDS = 50;
+
+  function checksum(cities) {
+    let h = 0x811c9dc5; // FNV-1a
+    const s = cities.map((c) => `${c.n}|${c.c}`).join(";");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(36);
+  }
+
+  function encodeChallenge() {
+    const cities = state.rounds.map((r) => r.city);
+    return [
+      CHALLENGE_VERSION,
+      state.cfg.timer,
+      state.cfg.showCountry ? 1 : 0,
+      cities.map((c) => CITIES.indexOf(c).toString(36)).join("-"),
+      state.rounds.map((r) => r.points.toString(36)).join("-"),
+      checksum(cities),
+    ].join(".");
+  }
+
+  /** Returns the decoded challenge, or null if the string is malformed or doesn't match our data. */
+  function decodeChallenge(str) {
+    const parts = String(str).split(".");
+    if (parts.length !== 6 || parts[0] !== CHALLENGE_VERSION) return null;
+    const [, timerStr, hintStr, idxStr, ptsStr, check] = parts;
+    const timer = Number(timerStr);
+    if (!TIMERS.includes(timer) || (hintStr !== "0" && hintStr !== "1")) return null;
+    const b36 = (x) => (/^[0-9a-z]+$/.test(x) ? parseInt(x, 36) : NaN);
+    const idx = idxStr.split("-").map(b36);
+    const points = ptsStr.split("-").map(b36);
+    if (!idx.length || idx.length > MAX_ROUNDS || points.length !== idx.length) return null;
+    if (idx.some((i) => !(i >= 0 && i < CITIES.length)) || new Set(idx).size !== idx.length) return null;
+    if (points.some((p) => !(p >= 0 && p <= RULES.MAX_POINTS))) return null;
+    const cities = idx.map((i) => CITIES[i]);
+    if (checksum(cities) !== check) return null;
+    return { timer, showCountry: hintStr === "1", cities, points, score: points.reduce((a, b) => a + b, 0) };
+  }
+
+  function challengeUrl() {
+    return `${location.href.split("#")[0]}#challenge=${encodeChallenge()}`;
+  }
+
+  // The challenge from the page's URL, waiting on the main menu to be accepted.
+  let pendingChallenge = null;
+  let challengeInvalid = false;
+
+  function readChallengeFromUrl() {
+    const m = location.hash.match(/^#challenge=(.+)$/);
+    pendingChallenge = m ? decodeChallenge(decodeURIComponent(m[1])) : null;
+    challengeInvalid = !!m && !pendingChallenge;
+  }
+
+  /** Drop the challenge from the URL so a reload starts a normal game. */
+  function clearChallenge() {
+    pendingChallenge = null;
+    challengeInvalid = false;
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  function renderChallenge() {
+    const ch = pendingChallenge;
+    el.challengeCard.classList.toggle("hidden", !ch && !challengeInvalid);
+    el.challengePlay.classList.toggle("hidden", !ch);
+    if (ch) {
+      el.challengeDesc.textContent = t("challenge.desc", {
+        score: fmt(ch.score),
+        details: [
+          t("summary.rounds", { n: ch.cities.length }),
+          ch.timer ? t("summary.perCity", { s: ch.timer }) : t("summary.noLimit"),
+          ch.showCountry ? t("summary.hint") : t("summary.noHint"),
+        ].join(" · "),
+      });
+    } else if (challengeInvalid) {
+      el.challengeDesc.textContent = t("challenge.invalid");
+    }
+  }
+
+  async function shareChallenge() {
+    const url = challengeUrl();
+    const text = state.challenge
+      ? t("share.textBack", { score: fmt(state.score), friend: fmt(state.challenge.score), n: state.rounds.length })
+      : t("share.text", { score: fmt(state.score), n: state.rounds.length });
+    el.shareLink.value = url;
+    el.shareBox.classList.remove("hidden");
+    const localNote = location.protocol === "file:" ? ` ${t("share.fileNote")}` : "";
+
+    // Phones: the native share sheet (messengers etc.). Desktop: copy to clipboard.
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (coarse && navigator.share) {
+      try {
+        await navigator.share({ title: "CityFinder", text, url });
+        el.shareStatus.textContent = localNote.trim();
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") { el.shareStatus.textContent = ""; return; }
+        // fall through to copying
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      el.shareStatus.textContent = t("share.copied") + localNote;
+    } catch {
+      el.shareStatus.textContent = t("share.copyManually") + localNote;
+    }
+    el.shareLink.focus();
+    el.shareLink.select();
+  }
+
   // ---------------------------------------------------------------- setup ui
   function renderSetup() {
+    renderChallenge();
     document.querySelectorAll(".segmented").forEach((group) => {
       const key = group.dataset.setting;
       group.querySelectorAll("button").forEach((b) => {
@@ -468,6 +629,15 @@
   el.quitBtn.addEventListener("click", showMenu);
   el.againBtn.addEventListener("click", startGame);
   el.menuBtn.addEventListener("click", showMenu);
+  el.challengePlay.addEventListener("click", startChallenge);
+  el.challengeDismiss.addEventListener("click", () => { clearChallenge(); renderSetup(); });
+  el.shareBtn.addEventListener("click", shareChallenge);
+  el.shareLink.addEventListener("focus", () => el.shareLink.select());
+  // A challenge link pasted into an already-open tab only changes the hash.
+  window.addEventListener("hashchange", () => {
+    readChallengeFromUrl();
+    if (pendingChallenge || challengeInvalid) showMenu();
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
@@ -483,6 +653,8 @@
   });
 
   i18n.setLanguage(currentLang());
+  readChallengeFromUrl();
   layout();
   renderSetup();
+  if (pendingChallenge) el.challengePlay.focus();
 })();
