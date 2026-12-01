@@ -50,6 +50,14 @@
         <div id="main-menu" class="main-menu">
           <h1>City<span>Finder</span></h1>
           <p class="tagline" data-i18n="app.tagline"></p>
+          <div id="challenge-card" class="challenge-card hidden">
+            <div class="challenge-title" data-i18n="challenge.title"></div>
+            <div class="challenge-desc" id="challenge-desc"></div>
+            <div class="challenge-buttons">
+              <button id="challenge-play" class="primary" data-i18n="challenge.play"></button>
+              <button id="challenge-dismiss" class="ghost small" data-i18n="challenge.dismiss"></button>
+            </div>
+          </div>
           <button id="start-btn" class="play-btn"><span class="play-icon">▶</span><span data-i18n="menu.play"></span></button>
           <div class="settings-summary" id="settings-summary"></div>
           <button id="options-btn" class="ghost options-btn" data-i18n="menu.options"></button>
@@ -126,9 +134,17 @@
               <th class="num" data-i18n="end.distance"></th>
               <th class="num" data-i18n="end.time"></th>
               <th class="num" data-i18n="end.points"></th>
+              <th class="num hidden" id="friend-col" data-i18n="end.friend"></th>
             </tr></thead>
             <tbody id="summary-rows"></tbody>
           </table>
+        </div>
+        <div class="share">
+          <button id="share-btn" class="share-btn"></button>
+          <div id="share-box" class="share-box hidden">
+            <input id="share-link" type="text" readonly data-i18n-aria="share.linkLabel">
+            <div id="share-status" class="share-status" aria-live="polite"></div>
+          </div>
         </div>
         <div class="buttons">
           <button id="again-btn" class="primary" data-i18n="end.again"></button>

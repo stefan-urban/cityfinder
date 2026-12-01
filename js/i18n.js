@@ -66,6 +66,25 @@
       "end.points": "Points",
       "end.again": "Play again",
       "end.menu": "Menu",
+      "end.friend": "Friend",
+      "end.youWin": "You beat your friend's {score} by {diff} points!",
+      "end.youLose": "Your friend scored {score}, {diff} points more than you.",
+      "end.tie": "A tie! Your friend also scored {score}.",
+
+      "challenge.title": "🏁 A friend challenged you",
+      "challenge.desc": "They scored {score} on these cities ({details}). Can you beat that?",
+      "challenge.play": "Accept challenge",
+      "challenge.dismiss": "Dismiss",
+      "challenge.invalid": "This challenge link is broken or was made with a different version of the game.",
+
+      "share.button": "🔗 Challenge a friend",
+      "share.buttonBack": "🔗 Send your score back",
+      "share.text": "I scored {score} in CityFinder ({n} cities). Can you beat me on the same cities?",
+      "share.textBack": "I scored {score} against your {friend} in CityFinder ({n} cities). Try again?",
+      "share.copied": "Link copied – send it to a friend so they can play the same cities.",
+      "share.copyManually": "Copy this link and send it to a friend so they can play the same cities.",
+      "share.fileNote": "Note: the game is opened from a local file, so the link only works where the game is hosted at the same address.",
+      "share.linkLabel": "Challenge link",
     },
 
     de: {
@@ -130,6 +149,25 @@
       "end.points": "Punkte",
       "end.again": "Nochmal spielen",
       "end.menu": "Menü",
+      "end.friend": "Freund",
+      "end.youWin": "Du hast die {score} deines Freundes um {diff} Punkte geschlagen!",
+      "end.youLose": "Dein Freund hatte {score}, also {diff} Punkte mehr als du.",
+      "end.tie": "Unentschieden! Dein Freund hatte auch {score}.",
+
+      "challenge.title": "🏁 Du wurdest herausgefordert",
+      "challenge.desc": "Dein Freund hat mit diesen Städten {score} Punkte erreicht ({details}). Schaffst du mehr?",
+      "challenge.play": "Herausforderung annehmen",
+      "challenge.dismiss": "Verwerfen",
+      "challenge.invalid": "Dieser Herausforderungs-Link ist ungültig oder stammt aus einer anderen Version des Spiels.",
+
+      "share.button": "🔗 Freund herausfordern",
+      "share.buttonBack": "🔗 Ergebnis zurückschicken",
+      "share.text": "Ich habe {score} Punkte in CityFinder erreicht ({n} Städte). Schaffst du mit denselben Städten mehr?",
+      "share.textBack": "Ich habe {score} Punkte gegen deine {friend} in CityFinder erreicht ({n} Städte). Revanche?",
+      "share.copied": "Link kopiert – schick ihn einem Freund, damit er dieselben Städte spielen kann.",
+      "share.copyManually": "Kopiere diesen Link und schick ihn einem Freund, damit er dieselben Städte spielen kann.",
+      "share.fileNote": "Hinweis: Das Spiel ist als lokale Datei geöffnet, der Link funktioniert nur dort, wo das Spiel unter derselben Adresse erreichbar ist.",
+      "share.linkLabel": "Herausforderungs-Link",
     },
   };
 

@@ -15,6 +15,7 @@ Open `index.html` in a browser by double-clicking it. That's all: everything is 
 - Settings live in the **Options** submenu; the start screen only shows Play.
 - **Languages:** English and German (UI, city and country names, number formatting). The game starts in the browser's language and can be switched in Options; an explicit choice is saved together with the other settings.
 - **Best scores** are kept per settings combination in `localStorage`.
+- **Challenge a friend:** after a game, the summary screen creates a link (native share sheet on phones, copied to the clipboard on desktop). Whoever opens it can play the same cities with the same timer and hint, and sees both scores round by round at the end, from where they can send their own result back. The whole challenge is stored in the URL fragment (`#challenge=…`), so it works on any static host with no backend. Challenge games don't count towards best scores. Links only work where the game is hosted, not from a `file://` copy, and they stop working (with a message) if the city data is regenerated.
 
 ### Scoring (`js/scoring.js`)
 
