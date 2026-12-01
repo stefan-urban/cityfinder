@@ -1,0 +1,73 @@
+# Deploys the static site to our own server over SSH with rsync.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   DEPLOY_HOST         server hostname or IP
+#   DEPLOY_USER         SSH user
+#   DEPLOY_PATH         absolute target directory on the server, e.g. /var/www/cityfinder
+#   DEPLOY_SSH_KEY      private key of a deploy key (its public key in the user's authorized_keys)
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -p <port> <host>` (pins the server's host key)
+# Optional:
+#   DEPLOY_PORT         SSH port (default 22)
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deploys at once; a newer push waits for the running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        # Only what the browser needs: no tools/, README, LICENSE, .github, ...
+        run: |
+          mkdir -p _site
+          cp -r index.html css js data vendor _site/
+          find _site -type f | sort
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload with rsync
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          TARGET: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          # --delete removes files on the server that are no longer in the site,
+          # so refuse obviously wrong targets instead of wiping them.
+          case "$TARGET" in
+            ""|"/"|"~"|"~/"|"."|"./") echo "::error::DEPLOY_PATH is empty or unsafe: '$TARGET'"; exit 1 ;;
+            /*) ;;
+            *) echo "::error::DEPLOY_PATH must be an absolute path"; exit 1 ;;
+          esac
+          rsync -rlvz --delete --checksum \
+            --chmod=D755,F644 \
+            -e "ssh -i ~/.ssh/deploy_key -p $PORT -o StrictHostKeyChecking=yes -o BatchMode=yes" \
+            _site/ "$USER@$HOST:${TARGET%/}/"
+
+      - name: Clean up key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
