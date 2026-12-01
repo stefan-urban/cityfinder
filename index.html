@@ -33,9 +33,30 @@
         <div class="result-time" id="result-time"></div>
         <div class="result-points" id="result-points"></div>
       </div>
+      <div id="mp-ticks" class="mp-ticks hidden"></div>
       <button id="confirm-btn" class="primary" data-i18n="game.confirm" disabled></button>
       <button id="next-btn" class="primary hidden"></button>
+      <button id="mp-end-round" class="ghost hidden" data-i18n="mp.endRound"></button>
+      <button id="mp-next" class="primary hidden"></button>
     </div>
+
+    <!-- Multiplayer: round scoreboard, countdown, connection banner -->
+    <aside id="mp-board" class="mp-board hidden">
+      <div class="mp-board-title" id="mp-board-title"></div>
+      <table class="mp-table">
+        <thead><tr>
+          <th>#</th>
+          <th data-i18n="mp.player"></th>
+          <th class="num opt" data-i18n="end.distance"></th>
+          <th class="num opt" data-i18n="end.time"></th>
+          <th class="num" data-i18n="mp.round"></th>
+          <th class="num" data-i18n="mp.total"></th>
+        </tr></thead>
+        <tbody id="mp-board-rows"></tbody>
+      </table>
+    </aside>
+    <div id="countdown" class="countdown hidden" aria-live="assertive"><span id="countdown-num"></span></div>
+    <div id="mp-banner" class="mp-banner hidden" role="status"></div>
 
     <div id="zoom-controls">
       <button id="zoom-in" data-i18n-title="zoom.in">+</button>
@@ -60,6 +81,7 @@
           </div>
           <button id="start-btn" class="play-btn"><span class="play-icon">▶</span><span data-i18n="menu.play"></span></button>
           <div class="settings-summary" id="settings-summary"></div>
+          <button id="mp-btn" class="mp-btn" data-i18n="menu.multiplayer"></button>
           <button id="options-btn" class="ghost options-btn" data-i18n="menu.options"></button>
           <div class="best" id="best-label"></div>
         </div>
@@ -117,6 +139,111 @@
           <p class="rules" data-i18n="options.rules"></p>
           <button id="options-done" class="primary big" data-i18n="options.done"></button>
         </div>
+
+        <!-- Multiplayer: name entry -->
+        <div id="mp-name" class="mp-screen hidden">
+          <div class="submenu-header">
+            <button id="mp-name-back" class="ghost small" data-i18n-title="options.back">←</button>
+            <h2 data-i18n="mp.nameTitle"></h2>
+          </div>
+          <form id="mp-name-form">
+            <input id="mp-name-input" class="text-input" maxlength="16" autocomplete="nickname" required
+                   data-i18n-aria="mp.nameTitle" data-i18n-placeholder="mp.namePlaceholder">
+            <p class="field-note" data-i18n="mp.nameNote"></p>
+            <button type="submit" class="primary big" data-i18n="mp.continue"></button>
+          </form>
+        </div>
+
+        <!-- Multiplayer: lobby -->
+        <div id="mp-lobby" class="mp-screen hidden">
+          <div class="submenu-header">
+            <button id="mp-leave" class="ghost small" data-i18n-title="mp.leave">←</button>
+            <h2 data-i18n="mp.lobbyTitle"></h2>
+            <span class="room-code" id="mp-code" data-i18n-title="mp.codeTitle"></span>
+          </div>
+
+          <div class="field">
+            <div class="field-label" data-i18n="mp.invite"></div>
+            <div class="invite-row">
+              <input id="mp-link" class="text-input" type="text" readonly data-i18n-aria="mp.invite">
+              <button id="mp-share" class="ghost" data-i18n="mp.share"></button>
+            </div>
+            <div id="mp-share-status" class="share-status" aria-live="polite"></div>
+          </div>
+
+          <div class="field">
+            <div class="field-label"><span data-i18n="mp.players"></span> <span id="mp-count" class="muted"></span></div>
+            <ul id="mp-players" class="player-list"></ul>
+            <button id="mp-rename" class="link-btn" data-i18n="mp.rename"></button>
+          </div>
+
+          <div id="mp-settings-host">
+            <div class="field">
+              <div class="field-label" data-i18n="options.cities"></div>
+              <div class="segmented" data-mp-setting="pool">
+                <button data-value="capitals" data-i18n="pool.capitals"></button>
+                <button data-value="large" data-i18n="pool.large"></button>
+                <button data-value="mixed" data-i18n="pool.mixed"></button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-label" data-i18n="options.rounds"></div>
+              <div class="segmented" data-mp-setting="rounds">
+                <button data-value="5">5</button>
+                <button data-value="10">10</button>
+                <button data-value="15">15</button>
+                <button data-value="20">20</button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-label" data-i18n="options.timer"></div>
+              <div class="segmented" data-mp-setting="timer">
+                <button data-value="15">15 s</button>
+                <button data-value="30">30 s</button>
+                <button data-value="60">60 s</button>
+                <button data-value="0" data-i18n="options.noLimit"></button>
+              </div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="mp-show-country">
+              <span data-i18n="options.showCountry"></span>
+            </label>
+          </div>
+          <div id="mp-settings-guest" class="field hidden">
+            <div class="field-label" data-i18n="mp.settings"></div>
+            <div id="mp-settings-summary" class="field-note"></div>
+          </div>
+
+          <button id="mp-start" class="primary big" data-i18n="mp.start"></button>
+          <div id="mp-start-note" class="field-note center"></div>
+        </div>
+
+        <!-- Multiplayer: messages (connecting, errors, room closed) -->
+        <div id="mp-message" class="mp-screen center hidden">
+          <h2 id="mp-message-title"></h2>
+          <p id="mp-message-text" class="mp-message-text"></p>
+          <button id="mp-message-back" class="primary big" data-i18n="mp.backToMenu"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multiplayer: final ranking -->
+    <div id="mp-final" class="overlay hidden">
+      <div class="panel wide">
+        <h2 data-i18n="end.title"></h2>
+        <ol id="mp-podium" class="podium"></ol>
+        <div class="table-wrap">
+          <table>
+            <thead><tr id="mp-final-head"></tr></thead>
+            <tbody id="mp-final-rows"></tbody>
+          </table>
+        </div>
+        <div class="buttons">
+          <button id="mp-rematch" class="primary" data-i18n="mp.rematch"></button>
+          <button id="mp-to-lobby" class="ghost" data-i18n="mp.toLobby"></button>
+          <button id="mp-final-menu" class="ghost" data-i18n="end.menu"></button>
+        </div>
+        <div id="mp-final-note" class="field-note center"></div>
       </div>
     </div>
 
@@ -160,6 +287,8 @@
   <script src="data/cities.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/scoring.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/multiplayer.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

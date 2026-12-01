@@ -1,0 +1,24 @@
+{
+  "name": "cityfinder-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WebSocket relay for CityFinder multiplayer games",
+  "license": "MIT",
+  "type": "module",
+  "main": "relay.mjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node relay.mjs",
+    "dev": "node relay.mjs --static ..",
+    "test": "node --test test/relay.test.mjs",
+    "test:e2e": "node --test test/e2e.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}
