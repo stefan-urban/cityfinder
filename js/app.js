@@ -129,10 +129,24 @@
   }
 
   // Overlay: guess marker, actual marker, connecting great-circle line.
-  const overlay = { guess: null, actual: null, label: "" };
+  // pins: other guesses in their own colour ([{ guess, color }], multiplayer results).
+  const overlay = { guess: null, actual: null, label: "", pins: [] };
 
   function drawOverlay() {
     gOverlay.selectAll("*").remove();
+    if (overlay.actual) {
+      for (const pin of overlay.pins) {
+        gOverlay.append("path")
+          .attr("class", "guess-line pin-line")
+          .style("stroke", pin.color)
+          .datum({ type: "LineString", coordinates: [pin.guess, overlay.actual] })
+          .attr("d", geoPath);
+      }
+    }
+    for (const pin of overlay.pins) {
+      const p = projection(pin.guess);
+      gOverlay.append("circle").attr("class", "marker pin").style("fill", pin.color).datum(p).attr("cx", p[0]).attr("cy", p[1]);
+    }
     if (overlay.guess && overlay.actual) {
       gOverlay.append("path")
         .attr("class", "guess-line")
@@ -221,7 +235,9 @@
   // ---------------------------------------------------------------- game
   // cfg: the timer / hint of the running game (own settings, or a challenge's).
   // challenge: the decoded link being played, or null for a normal game.
-  const state = { phase: "setup", rounds: [], index: 0, score: 0, timerEnd: 0, raf: 0, cfg: null, challenge: null };
+  // mode: "single", or "multi" while js/multiplayer.js runs the rounds.
+  const state = { phase: "setup", rounds: [], index: 0, score: 0, timerEnd: 0, raf: 0, cfg: null, challenge: null, mode: "single" };
+  let multiplayer = null; // controller from js/multiplayer.js, set at startup
 
   function shuffle(arr) {
     const a = arr.slice();
@@ -245,29 +261,39 @@
   }
 
   function beginGame(cities, cfg, challenge) {
+    state.mode = "single";
     state.cfg = cfg;
     state.challenge = challenge;
     state.rounds = cities.map((city) => ({ city, guess: null, km: null, points: 0 }));
     state.index = 0;
     state.score = 0;
+    showGameUI();
+    startRound();
+  }
+
+  function showGameUI() {
     el.setup.classList.add("hidden");
     el.summary.classList.add("hidden");
     el.hud.classList.remove("hidden");
     el.actionBar.classList.remove("hidden");
-    startRound();
   }
 
   function startRound() {
-    const { city } = state.rounds[state.index];
+    showRoundPrompt(state.rounds[state.index].city, `${state.index + 1} / ${state.rounds.length}`, fmt(state.score));
+  }
+
+  /** Show a city to find, clear the map and start the timer (state.cfg). */
+  function showRoundPrompt(city, roundText, scoreText) {
     state.phase = "guessing";
     el.targetName.textContent = cityName(city);
     el.targetCountry.textContent = state.cfg.showCountry ? countryName(city) : "";
-    el.roundLabel.textContent = `${state.index + 1} / ${state.rounds.length}`;
-    el.scoreLabel.textContent = fmt(state.score);
+    el.roundLabel.textContent = roundText;
+    el.scoreLabel.textContent = scoreText;
 
     overlay.guess = null;
     overlay.actual = null;
     overlay.label = "";
+    overlay.pins = [];
     drawOverlay();
     resetZoom();
 
@@ -316,6 +342,16 @@
   function submitGuess(timedOut = false) {
     if (state.phase !== "guessing") return;
     cancelAnimationFrame(state.raf);
+    if (state.mode === "multi") {
+      // The host scores multiplayer rounds; just hand over the answer.
+      state.phase = "waiting";
+      el.prompt.classList.remove("grace");
+      el.promptLabel.textContent = t("hud.find");
+      el.confirmBtn.classList.add("hidden");
+      const seconds = timedOut ? state.cfg.timer : (performance.now() - state.roundStart) / 1000;
+      multiplayer.onSubmit(overlay.guess, seconds);
+      return;
+    }
     state.phase = "result";
     state.resultShownAt = performance.now();
 
@@ -433,7 +469,9 @@
   function showMenu() {
     cancelAnimationFrame(state.raf);
     state.phase = "setup";
+    state.mode = "single";
     overlay.guess = overlay.actual = null;
+    overlay.pins = [];
     drawOverlay();
     resetZoom();
     el.hud.classList.add("hidden");
@@ -445,6 +483,7 @@
 
   function showMainMenu() {
     el.optionsMenu.classList.add("hidden");
+    document.querySelectorAll(".mp-screen").forEach((s) => s.classList.add("hidden"));
     el.mainMenu.classList.remove("hidden");
     renderSetup();
     el.startBtn.focus();
@@ -547,7 +586,7 @@
     }
   }
 
-  async function shareChallenge() {
+  function shareChallenge() {
     const url = challengeUrl();
     const text = state.challenge
       ? t("share.textBack", { score: fmt(state.score), friend: fmt(state.challenge.score), n: state.rounds.length })
@@ -555,33 +594,37 @@
     el.shareLink.value = url;
     el.shareBox.classList.remove("hidden");
     const localNote = location.protocol === "file:" ? ` ${t("share.fileNote")}` : "";
+    return shareUrl({ url, text, input: el.shareLink, status: el.shareStatus, copied: t("share.copied"), manual: t("share.copyManually"), note: localNote });
+  }
 
-    // Phones: the native share sheet (messengers etc.). Desktop: copy to clipboard.
-    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-    if (coarse && navigator.share) {
+  /** Phones (coarse pointer): the native share sheet. Elsewhere: copy to the clipboard. */
+  const canShareNatively = () => !!navigator.share && !!window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+
+  async function shareUrl({ url, text, input, status, copied, manual, note = "" }) {
+    if (canShareNatively()) {
       try {
         await navigator.share({ title: "CityFinder", text, url });
-        el.shareStatus.textContent = localNote.trim();
+        status.textContent = note.trim();
         return;
       } catch (err) {
-        if (err && err.name === "AbortError") { el.shareStatus.textContent = ""; return; }
+        if (err && err.name === "AbortError") { status.textContent = ""; return; }
         // fall through to copying
       }
     }
     try {
       await navigator.clipboard.writeText(url);
-      el.shareStatus.textContent = t("share.copied") + localNote;
+      status.textContent = copied + note;
     } catch {
-      el.shareStatus.textContent = t("share.copyManually") + localNote;
+      status.textContent = manual + note;
     }
-    el.shareLink.focus();
-    el.shareLink.select();
+    input.focus();
+    input.select();
   }
 
   // ---------------------------------------------------------------- setup ui
   function renderSetup() {
     renderChallenge();
-    document.querySelectorAll(".segmented").forEach((group) => {
+    document.querySelectorAll(".segmented[data-setting]").forEach((group) => {
       const key = group.dataset.setting;
       group.querySelectorAll("button").forEach((b) => {
         const value = key === "lang" ? currentLang() : settings[key];
@@ -601,7 +644,7 @@
     ].join(" · ");
   }
 
-  document.querySelectorAll(".segmented").forEach((group) => {
+  document.querySelectorAll(".segmented[data-setting]").forEach((group) => {
     group.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
@@ -626,18 +669,29 @@
   el.optionsDone.addEventListener("click", showMainMenu);
   el.confirmBtn.addEventListener("click", () => submitGuess(false));
   el.nextBtn.addEventListener("click", nextRound);
-  el.quitBtn.addEventListener("click", showMenu);
+  el.quitBtn.addEventListener("click", () => (state.mode === "multi" ? multiplayer.quit() : showMenu()));
   el.againBtn.addEventListener("click", startGame);
   el.menuBtn.addEventListener("click", showMenu);
   el.challengePlay.addEventListener("click", startChallenge);
   el.challengeDismiss.addEventListener("click", () => { clearChallenge(); renderSetup(); });
   el.shareBtn.addEventListener("click", shareChallenge);
   el.shareLink.addEventListener("focus", () => el.shareLink.select());
-  // A challenge link pasted into an already-open tab only changes the hash.
+  // A challenge or invite link pasted into an already-open tab only changes the hash.
   window.addEventListener("hashchange", () => {
+    const room = roomFromUrl();
+    if (room) { multiplayer.join(room); return; }
     readChallengeFromUrl();
-    if (pendingChallenge || challengeInvalid) showMenu();
+    if (pendingChallenge || challengeInvalid) {
+      multiplayer.leave();
+      showMenu();
+    }
   });
+
+  /** Room code from an invite link (#room=K7QF2M), or null. */
+  function roomFromUrl() {
+    const m = location.hash.match(/^#room=([A-Za-z0-9]{6})$/);
+    return m ? m[1].toUpperCase() : null;
+  }
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
@@ -652,9 +706,47 @@
     resizeTimer = setTimeout(layout, 120);
   });
 
+  // ---------------------------------------------------------------- multiplayer
+  multiplayer = window.CityFinderMultiplayer.init({
+    el, t, fmt, fmt1, formatKm, cityName, countryName, CITIES, POOLS, shuffle, store, saveStore, settings,
+    checksum: () => checksum(CITIES),
+    scoring: { RULES, distanceKm, pointsFor, timeFactor },
+    overlay, drawOverlay, zoomToPoints, resetZoom, showMenu, shareUrl, canShareNatively,
+    /** Show the setup panel (for the lobby and its screens), hiding the game. */
+    showSetup() {
+      cancelAnimationFrame(state.raf);
+      state.phase = "setup";
+      el.hud.classList.add("hidden");
+      el.actionBar.classList.add("hidden");
+      el.summary.classList.add("hidden");
+      el.mainMenu.classList.add("hidden");
+      el.optionsMenu.classList.add("hidden");
+      el.setup.classList.remove("hidden");
+    },
+    /** Play one multiplayer round: the guess comes back through multiplayer.onSubmit. */
+    playRound(city, cfg, roundText, scoreText) {
+      state.mode = "multi";
+      state.cfg = cfg;
+      showGameUI();
+      showRoundPrompt(city, roundText, scoreText);
+    },
+    /** Stop the round's timer and input (the host has ended the round). */
+    stopRound() {
+      cancelAnimationFrame(state.raf);
+      state.phase = "mp-result";
+      el.prompt.classList.remove("grace");
+      el.promptLabel.textContent = t("hud.find");
+      el.confirmBtn.classList.add("hidden");
+      el.hint.classList.add("hidden");
+    },
+  });
+  $("mp-btn").addEventListener("click", () => multiplayer.host());
+
   i18n.setLanguage(currentLang());
   readChallengeFromUrl();
   layout();
   renderSetup();
   if (pendingChallenge) el.challengePlay.focus();
+  const invite = roomFromUrl();
+  if (invite) multiplayer.join(invite);
 })();
