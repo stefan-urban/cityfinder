@@ -1,9 +1,15 @@
-# Deploys the static site to our own server over SSH with rsync.
+# Deploys to our own server over SSH.
+#
+# 1. Uploads the static site to DEPLOY_PATH (a staging folder, e.g. ~/cityfinder-deploy/site),
+#    and next to it relay/ (server/ from the repo, if present) and deploy.sh.
+# 2. Runs deploy.sh on the server: it starts/updates the relay container and copies
+#    the site into the web root. Server-specific settings live in deploy.env
+#    next to it (see deploy/deploy.sh).
 #
 # Required repository secrets (Settings → Secrets and variables → Actions):
 #   DEPLOY_HOST         server hostname or IP
 #   DEPLOY_USER         SSH user
-#   DEPLOY_PATH         absolute target directory on the server, e.g. /var/www/cityfinder
+#   DEPLOY_PATH         absolute staging folder for the site; its parent folder holds the rest
 #   DEPLOY_SSH_KEY      private key of a deploy key (its public key in the user's authorized_keys)
 #   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -p <port> <host>` (pins the server's host key)
 # Optional:
@@ -28,16 +34,22 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Assemble site
-        # Only what the browser needs: no tools/, README, LICENSE, .github, ...
+      - name: Assemble site and relay
+        # Only what the browser needs: no tools/, server/, README, LICENSE, .github, ...
         run: |
           mkdir -p _site
           cp -r index.html css js data vendor _site/
           find _site -type f | sort
+          if [ -f server/compose.yaml ]; then
+            mkdir -p _relay
+            cp server/relay.mjs server/package.json server/package-lock.json \
+               server/Dockerfile server/.dockerignore server/compose.yaml _relay/
+            ls -la _relay
+          fi
 
       - name: Set up SSH
         env:
@@ -49,24 +61,35 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
-      - name: Upload with rsync
+      - name: Upload and deploy
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT || '22' }}
           TARGET: ${{ secrets.DEPLOY_PATH }}
         run: |
-          # --delete removes files on the server that are no longer in the site,
+          # rsync --delete removes files that are no longer in the upload,
           # so refuse obviously wrong targets instead of wiping them.
+          TARGET="${TARGET%/}"
+          BASE="$(dirname "$TARGET")"
           case "$TARGET" in
-            ""|"/"|"~"|"~/"|"."|"./") echo "::error::DEPLOY_PATH is empty or unsafe: '$TARGET'"; exit 1 ;;
             /*) ;;
             *) echo "::error::DEPLOY_PATH must be an absolute path"; exit 1 ;;
           esac
-          rsync -rlvz --delete --checksum \
-            --chmod=D755,F644 \
-            -e "ssh -i ~/.ssh/deploy_key -p $PORT -o StrictHostKeyChecking=yes -o BatchMode=yes" \
-            _site/ "$USER@$HOST:${TARGET%/}/"
+          case "$BASE" in
+            /|/home|/var|/var/www|/usr|/etc|/opt) echo "::error::DEPLOY_PATH must be a subfolder of a deploy folder, e.g. ~/cityfinder-deploy/site (got '$TARGET')"; exit 1 ;;
+          esac
+
+          SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          DEST="$USER@$HOST"
+
+          rsync -rlz --delete --checksum --chmod=D755,F644 -e "$SSH" _site/ "$DEST:$TARGET/"
+          if [ -d _relay ]; then
+            rsync -rlz --delete --checksum --chmod=D755,F644 -e "$SSH" _relay/ "$DEST:$BASE/relay/"
+          fi
+          rsync -lz --checksum --chmod=F755 -e "$SSH" deploy/deploy.sh "$DEST:$BASE/deploy.sh"
+
+          $SSH "$DEST" "bash '$BASE/deploy.sh'"
 
       - name: Clean up key
         if: always()
