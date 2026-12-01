@@ -44,6 +44,20 @@ jobs:
           mkdir -p _site
           cp -r index.html css js data vendor _site/
           find _site -type f | sort
+
+          # Cache busting: nginx lets browsers keep js/css for an hour, so a
+          # deploy could pair the new index.html with old cached scripts. Give
+          # every asset URL a content hash; a changed file gets a new URL,
+          # unchanged files (like the 750 KB map) stay cached.
+          cd _site
+          for f in $(grep -oE '(src|href)="(css|js|data|vendor)/[^"?]+"' index.html | sed -E 's/^(src|href)="//; s/"$//' | sort -u); do
+            [ -f "$f" ] || { echo "::error::index.html references missing file $f"; exit 1; }
+            h=$(sha256sum "$f" | cut -c1-10)
+            re=$(printf '%s' "$f" | sed 's/[.]/\\./g')
+            sed -i -E "s#((src|href)=\")$re\"#\1$f?v=$h\"#g" index.html
+          done
+          grep -oE '(src|href)="(css|js|data|vendor)/[^"]+"' index.html
+          cd ..
           if [ -f server/compose.yaml ]; then
             mkdir -p _relay
             cp server/relay.mjs server/package.json server/package-lock.json \
