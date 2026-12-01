@@ -1,0 +1,22 @@
+# Runs the relay on 127.0.0.1:${RELAY_PORT}; nginx proxies /ws to it.
+#   RELAY_PORT=8090 ALLOWED_ORIGINS=https://cityfinder.example.com docker compose up -d --build
+# `up` recreates the container only when the image or settings changed, so
+# deploys that don't touch the relay don't end running games.
+name: cityfinder
+
+services:
+  relay:
+    build: .
+    image: cityfinder-relay
+    container_name: cityfinder-relay
+    restart: unless-stopped
+    environment:
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    ports:
+      - "127.0.0.1:${RELAY_PORT:-8090}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "3" }

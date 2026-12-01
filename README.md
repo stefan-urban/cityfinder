@@ -64,6 +64,13 @@ cd /opt/cityfinder/server && npm ci --omit=dev
 PORT=8080 HOST=127.0.0.1 ALLOWED_ORIGINS=https://cityfinder.example.com node relay.mjs
 ```
 
+Or with Docker (no Node.js needed on the server; `server/compose.yaml` publishes the relay on `127.0.0.1:8090` only):
+
+```
+cd server
+RELAY_PORT=8090 ALLOWED_ORIGINS=https://cityfinder.example.com docker compose up -d --build
+```
+
 nginx:
 
 ```nginx
