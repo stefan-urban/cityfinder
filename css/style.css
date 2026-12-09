@@ -48,7 +48,10 @@ html, body {
 
 /* Overlay never intercepts clicks: the map underneath must receive both clicks
    of a double-click, even though the pin is (re)drawn right under the cursor. */
-.guess-line, .marker, .marker-ring, .city-label { pointer-events: none; }
+.guess-line, .marker, .marker-ring, .city-label, .target-country { pointer-events: none; }
+
+/* Countries mode: outline only, so the map keeps its colours. */
+.target-country { fill: none; stroke: var(--actual); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 
 .guess-line {
   fill: none;
