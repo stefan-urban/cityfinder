@@ -153,6 +153,52 @@ test("two players: lobby, synchronised rounds, reconnect, final ranking, rematch
   await ben.context.close();
 });
 
+test("two players: Countries mode", { timeout: 90_000 }, async (t) => {
+  if (!browser) { t.skip("no Chrome/Edge available for playwright-core"); return; }
+  const anna = await player("Anna");
+  const ben = await player("Ben");
+
+  await anna.page.goto(base);
+  await anna.page.locator("#mp-btn").click();
+  await enterName(anna.page, "Anna");
+  await visible(anna.page, "#mp-lobby");
+  await ben.page.goto(await anna.page.locator("#mp-link").inputValue());
+  await enterName(ben.page, "Ben");
+  await visible(ben.page, "#mp-lobby");
+
+  // Countries hides the city pool and the hint; the guest sees the mode.
+  await anna.page.locator('[data-mp-setting="game"] button[data-value="countries"]').click();
+  await anna.page.locator('[data-mp-setting="rounds"] button[data-value="5"]').click();
+  assert.equal(await anna.page.locator("#mp-pool-field").isHidden(), true);
+  assert.equal(await anna.page.locator("#mp-show-country-toggle").isHidden(), true);
+  await ben.page.waitForFunction(() => /^Countries · 5 rounds · \d+ s per country$/.test(document.getElementById("mp-settings-summary").textContent));
+
+  await anna.page.locator("#mp-players li").nth(1).waitFor();
+  await anna.page.locator("#mp-start").click();
+  for (let round = 0; round < 5; round++) {
+    await visible(anna.page, "#confirm-btn");
+    await visible(ben.page, "#confirm-btn");
+    const a = await anna.page.locator("#target-name").textContent();
+    assert.equal(await ben.page.locator("#target-name").textContent(), a, "both players get the same country");
+    assert.equal(await anna.page.locator("#target-country").textContent(), "");
+    await guess(anna, 500, 350);
+    await guess(ben, 700, 420);
+    await visible(anna.page, "#mp-board");
+    await visible(ben.page, "#mp-board");
+    // The country is outlined for everyone; host and guest agree on the scores.
+    assert.equal(await anna.page.locator("#map .target-country").count(), 1);
+    assert.equal(await ben.page.locator("#map .target-country").count(), 1);
+    assert.equal(await anna.page.locator("#mp-board-rows").textContent(), await ben.page.locator("#mp-board-rows").textContent());
+    assert.match(await anna.page.locator("#mp-board-title").textContent(), new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    await anna.page.locator("#mp-next").click();
+  }
+  await visible(ben.page, "#mp-final");
+  assert.equal(await ben.page.locator("#mp-final-head th").nth(1).textContent(), "Country");
+  assert.deepEqual([...anna.errors, ...ben.errors], []);
+  await anna.context.close();
+  await ben.context.close();
+});
+
 test("invalid room and single-player still work", { timeout: 60_000 }, async (t) => {
   if (!browser) { t.skip("no Chrome/Edge available for playwright-core"); return; }
   const p = await player("Solo");
@@ -169,6 +215,17 @@ test("invalid room and single-player still work", { timeout: 60_000 }, async (t)
   await guess(p);
   await visible(p.page, "#result");
   assert.match(await p.page.locator("#result-points").textContent(), /^\+\d/);
+
+  // Single-player Countries mode: country prompt, outline after the guess.
+  await p.page.locator("#quit-btn").click();
+  await p.page.locator("#options-btn").click();
+  await p.page.locator('[data-setting="game"] button[data-value="countries"]').click();
+  await p.page.locator("#options-done").click();
+  assert.match(await p.page.locator("#settings-summary").textContent(), /^Countries · /);
+  await p.page.locator("#start-btn").click();
+  await guess(p);
+  await visible(p.page, "#result");
+  assert.equal(await p.page.locator("#map .target-country").count(), 1);
   assert.deepEqual(p.errors, []);
   await p.context.close();
 });

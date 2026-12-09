@@ -158,21 +158,21 @@
   }
 
   // Overlay: guess marker, actual marker, connecting great-circle line.
-  // pins: other guesses in their own colour ([{ guess, color }], multiplayer results).
+  // pins: other guesses in their own colour ([{ guess, color, to }], multiplayer
+  // results); "to" is where the pin's line ends (the city, or the nearest border).
   // region: the country to outline (Countries mode results).
   const overlay = { guess: null, actual: null, label: "", pins: [], region: null };
 
   function drawOverlay() {
     gOverlay.selectAll("*").remove();
     if (overlay.region) gOverlay.append("path").attr("class", "target-country").datum(overlay.region).attr("d", geoPath);
-    if (overlay.actual) {
-      for (const pin of overlay.pins) {
-        gOverlay.append("path")
-          .attr("class", "guess-line pin-line")
-          .style("stroke", pin.color)
-          .datum({ type: "LineString", coordinates: [pin.guess, overlay.actual] })
-          .attr("d", geoPath);
-      }
+    for (const pin of overlay.pins) {
+      if (!pin.to) continue; // no answer shown yet, or a guess inside the country
+      gOverlay.append("path")
+        .attr("class", "guess-line pin-line")
+        .style("stroke", pin.color)
+        .datum({ type: "LineString", coordinates: [pin.guess, pin.to] })
+        .attr("d", geoPath);
     }
     for (const pin of overlay.pins) {
       const p = projection(pin.guess);
@@ -281,7 +281,7 @@
 
   // A round's target is a city, or in Countries mode (cfg.game) an entry of COUNTRIES.
   const countryMode = () => !!state.cfg && state.cfg.game === "countries";
-  const targetName = (item) => (countryMode() ? countryName(item) : cityName(item));
+  const targetName = (item, game = state.cfg && state.cfg.game) => (game === "countries" ? countryName(item) : cityName(item));
 
   /** Border points of a country, at most ~25 km apart, for the distance to it (cached). */
   const borderCache = new Map();
@@ -305,8 +305,8 @@
   }
 
   /** km from the guess to the target, and the point to mark as the answer. */
-  function measure(item, guess) {
-    if (!countryMode()) {
+  function measure(item, guess, game = state.cfg.game) {
+    if (game !== "countries") {
       const actual = [item.lon, item.lat];
       return { actual, km: guess ? distanceKm(guess, actual) : null };
     }
@@ -319,6 +319,24 @@
       if (d < km) { km = d; best = p; }
     }
     return { actual: best, km };
+  }
+
+  /** Show the answer: the city, or the outlined country; zoom to it and the guesses. */
+  function showAnswer(item, game, guess, pins = []) {
+    const countries = game === "countries";
+    overlay.guess = guess;
+    overlay.actual = countries ? measure(item, guess, game).actual : [item.lon, item.lat];
+    overlay.label = countries ? "" : cityName(item);
+    overlay.region = countries ? item.feature : null;
+    overlay.pins = pins.map((p) => ({ ...p, to: countries ? measure(item, p.guess, game).actual : overlay.actual }));
+    drawOverlay();
+    const guesses = [guess, ...pins.map((p) => p.guess)].filter(Boolean);
+    if (countries) {
+      const [[x0, y0], [x1, y1]] = geoPath.bounds(item.feature);
+      zoomToPoints(guesses, [[x0, y0], [x1, y1]]);
+    } else {
+      zoomToPoints([...guesses, overlay.actual]);
+    }
   }
 
   function startGame() {
@@ -433,8 +451,7 @@
 
     const round = state.rounds[state.index];
     round.guess = overlay.guess;
-    const { actual, km } = measure(round.city, round.guess);
-    round.km = km;
+    round.km = measure(round.city, round.guess).km;
     round.seconds = timedOut ? state.cfg.timer : (performance.now() - state.roundStart) / 1000;
     round.basePoints = pointsFor(round.km);
     round.factor = timeFactor(round.seconds, state.cfg.timer);
@@ -442,20 +459,7 @@
     state.score += round.points;
     el.prompt.classList.remove("grace");
 
-    if (countryMode()) {
-      // Outline the country; a guess outside it is linked to the nearest border point.
-      overlay.region = round.city.feature;
-      overlay.actual = actual;
-      overlay.label = "";
-      drawOverlay();
-      const [[x0, y0], [x1, y1]] = geoPath.bounds(round.city.feature);
-      zoomToPoints(round.guess ? [round.guess] : [], [[x0, y0], [x1, y1]]);
-    } else {
-      overlay.actual = actual;
-      overlay.label = cityName(round.city);
-      drawOverlay();
-      zoomToPoints(round.guess ? [round.guess, actual] : [actual]);
-    }
+    showAnswer(round.city, state.cfg.game, round.guess);
 
     if (!round.guess) {
       el.resultDistance.textContent = timedOut ? t("game.timeUp") : t("game.noGuess");
@@ -811,7 +815,7 @@
 
   // ---------------------------------------------------------------- multiplayer
   multiplayer = window.CityFinderMultiplayer.init({
-    el, t, fmt, fmt1, formatKm, cityName, countryName, CITIES, POOLS, shuffle, store, saveStore, settings,
+    el, t, fmt, fmt1, formatKm, cityName, countryName, targetName, CITIES, COUNTRIES, POOLS, shuffle, measure, showAnswer, settingsDetails, store, saveStore, settings,
     checksum: () => checksum(CITIES),
     scoring: { RULES, distanceKm, pointsFor, timeFactor },
     overlay, drawOverlay, zoomToPoints, resetZoom, showMenu, shareUrl, canShareNatively,
