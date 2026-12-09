@@ -8,7 +8,7 @@ Open `index.html` in a browser by double-clicking it. That's all: everything is 
 
 ## Gameplay
 
-- **Modes:** *Cities* (default) or *Countries*. In the Countries mode each round names one of 197 countries; a click inside it scores 1000 points, a click outside scores by the distance to its nearest border (same points curve and time penalty). The map colours stay the same; after the guess the country is outlined. City pool and country hint only apply to the Cities mode, best scores are kept per mode, challenge links work in both, and live multiplayer is Cities-only for now.
+- **Modes:** *Cities* (default) or *Countries*. In the Countries mode each round names one of 197 countries; a click inside it scores 1000 points, a click outside scores by the distance to its nearest border (same points curve and time penalty). The map colours stay the same; after the guess the country is outlined. City pool and country hint only apply to the Cities mode, best scores are kept per mode, and challenge links and live multiplayer work in both modes.
 - **Pools:** Capitals (200) · Large cities ≥ 2M (134, including big capitals) · Mixed (279). At most 5 cities per country; capitals are always included.
 - **Rounds:** 5 / 10 / 15 / 20, and **timer:** 15 s / 30 s / 60 s / none. When time runs out, the current pin is submitted, or the round scores 0 if there is none.
 - **Hint:** optionally show the country next to the city name.

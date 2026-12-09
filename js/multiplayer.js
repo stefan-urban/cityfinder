@@ -3,11 +3,12 @@
 // The relay (server/relay.mjs) only manages rooms and forwards messages. The
 // host's browser is the game master: it picks the cities, collects everyone's
 // guesses, scores them with js/scoring.js and broadcasts the results. Cities
-// travel as indices into CITYFINDER_CITIES, so everyone sees the names in
-// their own language.
+// travel as indices into CITYFINDER_CITIES (in the Countries mode, cfg.game
+// "countries", into app.js's COUNTRIES), so everyone sees the names in their
+// own language.
 //
 // Game messages, sent inside the relay's {t: "relay", data}:
-//   host → all     start {cities, cfg, roster} · round {n} · answered {n, ids}
+//   host → all     start {cities, cfg: {game, timer, showCountry}, roster} · round {n} · answered {n, ids}
 //                  result {n, rows} · end · lobby
 //   host → one     sync {…}: the whole game, for a player who reconnected
 //   player → host  guess {n, g: [lon, lat] | null, s: seconds}
@@ -27,14 +28,15 @@
   const MEDALS = ["🥇", "🥈", "🥉"];
 
   function init(api) {
-    const { el, t, fmt, fmt1, formatKm, cityName, countryName, CITIES, POOLS, store, saveStore, overlay, scoring } = api;
+    const { el, t, fmt, fmt1, formatKm, countryName, targetName, CITIES, COUNTRIES, POOLS, store, saveStore, overlay, scoring } = api;
     const $ = (id) => document.getElementById(id);
     const ui = {
       nameForm: $("mp-name-form"), nameInput: $("mp-name-input"), nameBack: $("mp-name-back"),
       leave: $("mp-leave"), code: $("mp-code"), link: $("mp-link"), share: $("mp-share"), shareStatus: $("mp-share-status"),
       players: $("mp-players"), count: $("mp-count"), rename: $("mp-rename"),
       settingsHost: $("mp-settings-host"), settingsGuest: $("mp-settings-guest"), settingsSummary: $("mp-settings-summary"),
-      showCountry: $("mp-show-country"), start: $("mp-start"), startNote: $("mp-start-note"),
+      showCountry: $("mp-show-country"), showCountryToggle: $("mp-show-country-toggle"), poolField: $("mp-pool-field"),
+      start: $("mp-start"), startNote: $("mp-start-note"),
       msgTitle: $("mp-message-title"), msgText: $("mp-message-text"), msgBack: $("mp-message-back"),
       ticks: $("mp-ticks"), endRound: $("mp-end-round"), next: $("mp-next"),
       board: $("mp-board"), boardTitle: $("mp-board-title"), boardRows: $("mp-board-rows"),
@@ -66,30 +68,32 @@
     const hostName = () => (hostPlayer() || {}).name || "Host";
     const isConnected = (id) => !!(lobby.players.find((p) => p.id === id) || {}).connected;
     const colorOf = (p) => COLORS[p.color] || COLORS[0];
+    const GAMES = ["cities", "countries"];
+    const countriesGame = () => !!game && game.cfg.game === "countries";
+    /** The cities or countries the game's indices point into. */
+    const targetList = (g) => (g === "countries" ? COUNTRIES : CITIES);
+    const targetOf = (n) => targetList(game.cfg.game)[game.cities[n]];
 
     function validSettings(s) {
       if (!s || typeof s !== "object") return null;
       if (!Object.prototype.hasOwnProperty.call(POOLS, s.pool)) return null;
       if (!ROUND_OPTIONS.includes(s.rounds) || !TIMERS.includes(s.timer)) return null;
-      return { pool: s.pool, rounds: s.rounds, timer: s.timer, showCountry: !!s.showCountry };
+      const g = GAMES.includes(s.game) ? s.game : "cities"; // rooms from before the Countries mode
+      return { game: g, pool: s.pool, rounds: s.rounds, timer: s.timer, showCountry: !!s.showCountry };
     }
 
     /** Settings for a new room: the last multiplayer settings, else the single-player ones. */
     function defaultSettings() {
       const sp = api.settings;
       return validSettings(store.mpSettings)
-        || validSettings({ pool: sp.pool, rounds: sp.rounds, timer: sp.timer, showCountry: sp.showCountry })
-        || { pool: "mixed", rounds: 10, timer: 30, showCountry: true };
+        || validSettings({ game: sp.game, pool: sp.pool, rounds: sp.rounds, timer: sp.timer, showCountry: sp.showCountry })
+        || { game: "cities", pool: "mixed", rounds: 10, timer: 30, showCountry: true };
     }
     const currentSettings = () => lobby.settings || defaultSettings();
 
     function settingsText(s) {
-      return [
-        t(POOLS[s.pool].label),
-        t("summary.rounds", { n: s.rounds }),
-        s.timer ? t("summary.perCity", { s: s.timer }) : t("summary.noLimit"),
-        s.showCountry ? t("summary.hint") : t("summary.noHint"),
-      ].join(" · ");
+      const what = s.game === "countries" ? t("mode.countries") : t(POOLS[s.pool].label);
+      return `${what} · ${api.settingsDetails(s.game, s.rounds, s.timer, s.showCountry)}`;
     }
 
     const validCoord = (g) => Array.isArray(g) && g.length === 2
@@ -210,6 +214,8 @@
           group.querySelectorAll("button").forEach((b) => b.classList.toggle("active", String(s[key]) === b.dataset.value));
         });
         ui.showCountry.checked = s.showCountry;
+        ui.poolField.classList.toggle("hidden", s.game === "countries");
+        ui.showCountryToggle.classList.toggle("hidden", s.game === "countries");
       } else {
         ui.settingsSummary.textContent = lobby.settings ? settingsText(lobby.settings) : "…";
       }
@@ -411,20 +417,21 @@
 
     /** Validate and set up a game from a start (or sync) message. Returns false if invalid. */
     function onStart(d) {
+      const cfg = d.cfg || {};
+      const g = GAMES.includes(cfg.game) ? cfg.game : "cities";
       const cities = Array.isArray(d.cities) ? d.cities : [];
       if (!cities.length || cities.length > MAX_ROUNDS) return false;
-      if (cities.some((i) => !Number.isInteger(i) || i < 0 || i >= CITIES.length)) return false;
+      if (cities.some((i) => !Number.isInteger(i) || i < 0 || i >= targetList(g).length)) return false;
       const roster = (Array.isArray(d.roster) ? d.roster : []).slice(0, MAX_PLAYERS).map((p) => ({
         id: String(p.id),
         name: String(p.name).slice(0, 40),
         color: ((Number(p.color) | 0) % COLORS.length + COLORS.length) % COLORS.length,
       }));
       if (!roster.length) return false;
-      const cfg = d.cfg || {};
       if (game) clearTimeout(game.deadline);
       game = {
         cities,
-        cfg: { timer: TIMERS.includes(cfg.timer) ? cfg.timer : 30, showCountry: !!cfg.showCountry },
+        cfg: { game: g, timer: TIMERS.includes(cfg.timer) ? cfg.timer : 30, showCountry: g === "cities" && !!cfg.showCountry },
         roster,
         n: -1,
         phase: "start",
@@ -457,7 +464,7 @@
       el.setup.classList.add("hidden");
       el.hud.classList.add("hidden");
       el.actionBar.classList.add("hidden");
-      overlay.guess = overlay.actual = null;
+      overlay.guess = overlay.actual = overlay.region = null;
       overlay.pins = [];
       api.drawOverlay();
       api.resetZoom();
@@ -492,7 +499,7 @@
     function startGuessing() {
       game.phase = "guessing";
       view = "game";
-      api.playRound(CITIES[game.cities[game.n]], game.cfg, `${game.n + 1} / ${game.cities.length}`, fmt(totalsThrough(game.n - 1)[session.id] || 0));
+      api.playRound(targetOf(game.n), game.cfg, `${game.n + 1} / ${game.cities.length}`, fmt(totalsThrough(game.n - 1)[session.id] || 0));
       ui.next.classList.add("hidden");
       ui.endRound.classList.toggle("hidden", !(session.host && !game.cfg.timer));
       renderTicks();
@@ -552,10 +559,11 @@
       const roster = lobby.players.filter((p) => p.connected).map(({ id, name, color }) => ({ id, name, color }));
       if (roster.length < MIN_PLAYERS) return;
       const pool = [];
-      CITIES.forEach((c, i) => { if (POOLS[s.pool].filter(c)) pool.push(i); });
+      if (s.game === "countries") COUNTRIES.forEach((c, i) => pool.push(i));
+      else CITIES.forEach((c, i) => { if (POOLS[s.pool].filter(c)) pool.push(i); });
       const cities = api.shuffle(pool).slice(0, s.rounds);
       conn.send({ t: "lock", started: true });
-      hostSend({ t: "start", cities, cfg: { timer: s.timer, showCountry: s.showCountry }, roster });
+      hostSend({ t: "start", cities, cfg: { game: s.game, timer: s.timer, showCountry: s.game === "cities" && s.showCountry }, roster });
       hostSend({ t: "round", n: 0 });
     }
 
@@ -580,13 +588,12 @@
       if (!game || !game.open) return;
       game.open = false;
       clearTimeout(game.deadline);
-      const city = CITIES[game.cities[game.n]];
-      const actual = [city.lon, city.lat];
+      const target = targetOf(game.n);
       const rows = {};
       for (const p of game.roster) {
         const a = game.guesses[p.id];
         if (a && a.g) {
-          const km = scoring.distanceKm(a.g, actual);
+          const { km } = api.measure(target, a.g, game.cfg.game);
           const points = Math.round(scoring.pointsFor(km) * scoring.timeFactor(a.s, game.cfg.timer));
           rows[p.id] = { g: a.g, km: Math.round(km * 10) / 10, s: a.s, p: points };
         } else {
@@ -668,19 +675,14 @@
       ui.ticks.classList.add("hidden");
       ui.endRound.classList.add("hidden");
 
-      const city = CITIES[game.cities[game.n]];
-      const actual = [city.lon, city.lat];
       const rows = game.results[game.n];
-      overlay.guess = null;
-      overlay.actual = actual;
-      overlay.label = cityName(city);
-      overlay.pins = game.roster.filter((p) => rows[p.id].g).map((p) => ({ guess: rows[p.id].g, color: colorOf(p) }));
-      api.drawOverlay();
-      api.zoomToPoints([actual, ...overlay.pins.map((p) => p.guess)]);
+      const pins = game.roster.filter((p) => rows[p.id].g).map((p) => ({ guess: rows[p.id].g, color: colorOf(p) }));
+      api.showAnswer(targetOf(game.n), game.cfg.game, null, pins);
 
       // This player's own result, as in single-player.
       const me = rows[session.id] || { g: null, p: 0 };
       if (!me.g) el.resultDistance.textContent = t("game.noGuess");
+      else if (me.km === 0 && countriesGame()) el.resultDistance.textContent = t("game.inside");
       else if (me.km >= scoring.RULES.CUTOFF_KM) el.resultDistance.textContent = t("game.tooFar", { km: formatKm(me.km) });
       else el.resultDistance.textContent = t("game.away", { km: formatKm(me.km) });
       el.resultTime.textContent = me.g && me.s != null ? `${fmt1(me.s)} s` : "";
@@ -692,7 +694,7 @@
       const last = game.n + 1 >= game.cities.length;
       if (session.host) {
         el.hint.classList.add("hidden");
-        ui.next.textContent = last ? t("game.results") : t("game.next");
+        ui.next.textContent = last ? t("game.results") : t(countriesGame() ? "game.nextCountry" : "game.next");
         ui.next.classList.remove("hidden");
         ui.next.focus();
       } else {
@@ -711,7 +713,7 @@
       const now = ranks(totals);
       const before = n > 0 ? ranks(totalsThrough(n - 1)) : null;
       const best = Math.max(...game.roster.map((p) => rows[p.id].p));
-      ui.boardTitle.textContent = t("mp.roundTitle", { n: n + 1, total: game.cities.length, city: cityName(CITIES[game.cities[n]]) });
+      ui.boardTitle.textContent = t("mp.roundTitle", { n: n + 1, total: game.cities.length, city: targetName(targetOf(n), game.cfg.game) });
 
       ui.boardRows.replaceChildren(...byRank(totals).map((p) => {
         const r = rows[p.id];
@@ -758,7 +760,7 @@
       el.hud.classList.add("hidden");
       el.actionBar.classList.add("hidden");
       ui.board.classList.add("hidden");
-      overlay.guess = overlay.actual = null;
+      overlay.guess = overlay.actual = overlay.region = null;
       overlay.pins = [];
       api.drawOverlay();
       api.resetZoom();
@@ -795,10 +797,10 @@
       };
       ui.finalHead.replaceChildren(
         th("#"),
-        th(t("end.city")),
+        th(t(countriesGame() ? "end.country" : "end.city")),
         ...game.roster.map((p) => th([dot(colorOf(p)), document.createTextNode(p.name)], "num")),
       );
-      const bodyRows = game.cities.map((ci, i) => {
+      const bodyRows = game.cities.map((_, i) => {
         const tr = document.createElement("tr");
         const rows = game.results[i] || {};
         const best = Math.max(0, ...game.roster.map((p) => (rows[p.id] ? rows[p.id].p : 0)));
@@ -810,12 +812,14 @@
           return c;
         };
         td(String(i + 1));
-        const city = CITIES[ci];
-        const name = td(`${cityName(city)} `);
-        const sub = document.createElement("span");
-        sub.className = "country-sub";
-        sub.textContent = countryName(city);
-        name.appendChild(sub);
+        const item = targetOf(i);
+        const name = td(`${targetName(item, game.cfg.game)} `);
+        if (!countriesGame()) {
+          const sub = document.createElement("span");
+          sub.className = "country-sub";
+          sub.textContent = countryName(item);
+          name.appendChild(sub);
+        }
         for (const p of game.roster) {
           const pts = rows[p.id] ? rows[p.id].p : 0;
           td(fmt(pts), `num${pts === 0 ? " zero" : ""}${best > 0 && pts === best ? " strong" : ""}`);
@@ -851,7 +855,8 @@
 
     // ------------------------------------------------------------ reconnect sync (guests)
     function onSync(d) {
-      const sameGame = game && Array.isArray(d.cities) && d.cities.length === game.cities.length
+      const sameGame = game && d.cfg && d.cfg.game === game.cfg.game
+        && Array.isArray(d.cities) && d.cities.length === game.cities.length
         && d.cities.every((c, i) => c === game.cities[i]);
       if (!sameGame && !onStart(d)) return;
       game.results = (Array.isArray(d.results) ? d.results : []).slice(0, game.cities.length).map((r) => (r ? cleanRows(r) : undefined));
@@ -921,7 +926,7 @@
         const b = e.target.closest("button");
         if (!b) return;
         const key = group.dataset.mpSetting;
-        updateSettings({ ...currentSettings(), [key]: key === "pool" ? b.dataset.value : Number(b.dataset.value) });
+        updateSettings({ ...currentSettings(), [key]: key === "pool" || key === "game" ? b.dataset.value : Number(b.dataset.value) });
       });
     });
     ui.showCountry.addEventListener("change", () => updateSettings({ ...currentSettings(), showCountry: ui.showCountry.checked }));
