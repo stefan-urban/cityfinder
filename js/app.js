@@ -16,6 +16,20 @@
     mixed: { label: "pool.mixed", filter: () => true },
   };
 
+  // Countries mode: every country of the city data that has a shape on the map
+  // (names from the city data, so they are localised like the cities). The map
+  // data spells some names differently. Order follows CITIES, so challenge
+  // links can refer to countries by index.
+  const MAP_NAME = {
+    "United States": "United States of America", "DR Congo": "Dem. Rep. Congo", "Ivory Coast": "Côte d'Ivoire",
+    "Dominican Republic": "Dominican Rep.", "Central African Republic": "Central African Rep.",
+    "Bosnia and Herzegovina": "Bosnia and Herz.", "North Macedonia": "Macedonia", "Guinea Bissau": "Guinea-Bissau",
+    "East Timor": "Timor-Leste", "The Bahamas": "Bahamas", "Equatorial Guinea": "Eq. Guinea", "Cape Verde": "Cabo Verde",
+    "São Tomé and Príncipe": "São Tomé and Principe", "Solomon Islands": "Solomon Is.",
+    "Saint Vincent and the Grenadines": "St. Vin. and Gren.", "The Gambia": "Gambia",
+    "Antigua and Barbuda": "Antigua and Barb.", "Marshall Islands": "Marshall Is.", "Saint Kitts and Nevis": "St. Kitts and Nevis",
+  };
+
   // Localised city / country names (data carries English n/c and German nd/cd).
   const cityName = (c) => (i18n.getLanguage() === "de" ? c.nd : c.n) || c.n;
   const countryName = (c) => (i18n.getLanguage() === "de" ? c.cd : c.c) || c.c;
@@ -32,11 +46,13 @@
   }
   const store = loadStore();
   store.best = store.best || {};
-  const settings = Object.assign({ pool: "mixed", rounds: 10, timer: 30, showCountry: true }, store.settings);
+  const settings = Object.assign({ game: "cities", pool: "mixed", rounds: 10, timer: 30, showCountry: true }, store.settings);
   // Language: an explicit choice (settings.lang) wins, otherwise follow the browser.
   const currentLang = () => settings.lang || i18n.detectLanguage();
   // "v2": scoring includes the time penalty, so older best scores aren't comparable.
-  const bestKey = () => `v2|${settings.pool}|${settings.rounds}|${settings.timer}|${settings.showCountry ? "hint" : "nohint"}`;
+  const bestKey = () => settings.game === "countries"
+    ? `v2|countries|${settings.rounds}|${settings.timer}`
+    : `v2|${settings.pool}|${settings.rounds}|${settings.timer}|${settings.showCountry ? "hint" : "nohint"}`;
 
   // ---------------------------------------------------------------- dom
   const $ = (id) => document.getElementById(id);
@@ -53,7 +69,8 @@
     mainMenu: $("main-menu"), optionsMenu: $("options-menu"), settingsSummary: $("settings-summary"),
     optionsBtn: $("options-btn"), optionsBack: $("options-back"), optionsDone: $("options-done"),
     startBtn: $("start-btn"), quitBtn: $("quit-btn"), againBtn: $("again-btn"), menuBtn: $("menu-btn"),
-    showCountry: $("show-country"), poolNote: $("pool-note"), bestLabel: $("best-label"),
+    showCountry: $("show-country"), showCountryToggle: $("show-country-toggle"), poolField: $("pool-field"),
+    modeNote: $("mode-note"), targetCol: $("target-col"), poolNote: $("pool-note"), bestLabel: $("best-label"),
     challengeCard: $("challenge-card"), challengeDesc: $("challenge-desc"),
     challengePlay: $("challenge-play"), challengeDismiss: $("challenge-dismiss"),
     shareBtn: $("share-btn"), shareBox: $("share-box"), shareLink: $("share-link"), shareStatus: $("share-status"),
@@ -72,6 +89,18 @@
   const geoPath = d3.geoPath(projection);
 
   const countries = topojson.feature(WORLD, WORLD.objects.countries).features;
+  const COUNTRIES = (() => {
+    const byMapName = new Map(countries.map((f) => [f.properties.name, f]));
+    const seen = new Set();
+    const list = [];
+    for (const city of CITIES) {
+      if (seen.has(city.c)) continue;
+      seen.add(city.c);
+      const feature = byMapName.get(MAP_NAME[city.c] || city.c);
+      if (feature) list.push({ c: city.c, cd: city.cd, feature });
+    }
+    return list;
+  })();
   const colorIndex = assignColors(topojson.neighbors(WORLD.objects.countries.geometries));
 
   const sphereEl = gBase.append("path").attr("class", "sphere").datum(sphere);
@@ -130,10 +159,12 @@
 
   // Overlay: guess marker, actual marker, connecting great-circle line.
   // pins: other guesses in their own colour ([{ guess, color }], multiplayer results).
-  const overlay = { guess: null, actual: null, label: "", pins: [] };
+  // region: the country to outline (Countries mode results).
+  const overlay = { guess: null, actual: null, label: "", pins: [], region: null };
 
   function drawOverlay() {
     gOverlay.selectAll("*").remove();
+    if (overlay.region) gOverlay.append("path").attr("class", "target-country").datum(overlay.region).attr("d", geoPath);
     if (overlay.actual) {
       for (const pin of overlay.pins) {
         gOverlay.append("path")
@@ -183,8 +214,8 @@
     target.call(zoom.transform, d3.zoomIdentity);
   }
 
-  function zoomToPoints(points) {
-    const xy = points.map((p) => projection(p));
+  function zoomToPoints(points, extraXY = []) {
+    const xy = points.map((p) => projection(p)).concat(extraXY);
     const [x0, x1] = d3.extent(xy, (d) => d[0]);
     const [y0, y1] = d3.extent(xy, (d) => d[1]);
     const dx = Math.max(x1 - x0, 160);
@@ -248,16 +279,60 @@
     return a;
   }
 
+  // A round's target is a city, or in Countries mode (cfg.game) an entry of COUNTRIES.
+  const countryMode = () => !!state.cfg && state.cfg.game === "countries";
+  const targetName = (item) => (countryMode() ? countryName(item) : cityName(item));
+
+  /** Border points of a country, at most ~25 km apart, for the distance to it (cached). */
+  const borderCache = new Map();
+  function borderPoints(feature) {
+    if (borderCache.has(feature)) return borderCache.get(feature);
+    const pts = [];
+    const polys = feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    for (const poly of polys) {
+      for (const ring of poly) {
+        for (let i = 0; i < ring.length - 1; i++) {
+          const a = ring[i];
+          const b = ring[i + 1];
+          const steps = Math.max(1, Math.ceil(distanceKm(a, b) / 25));
+          const interp = d3.geoInterpolate(a, b);
+          for (let s = 0; s < steps; s++) pts.push(s ? interp(s / steps) : a);
+        }
+      }
+    }
+    borderCache.set(feature, pts);
+    return pts;
+  }
+
+  /** km from the guess to the target, and the point to mark as the answer. */
+  function measure(item, guess) {
+    if (!countryMode()) {
+      const actual = [item.lon, item.lat];
+      return { actual, km: guess ? distanceKm(guess, actual) : null };
+    }
+    if (!guess) return { actual: null, km: null };
+    if (d3.geoContains(item.feature, guess)) return { actual: null, km: 0 };
+    let best = null;
+    let km = Infinity;
+    for (const p of borderPoints(item.feature)) {
+      const d = distanceKm(guess, p);
+      if (d < km) { km = d; best = p; }
+    }
+    return { actual: best, km };
+  }
+
   function startGame() {
-    const pool = CITIES.filter(POOLS[settings.pool].filter);
-    beginGame(shuffle(pool).slice(0, settings.rounds), { timer: settings.timer, showCountry: settings.showCountry }, null);
+    const countriesGame = settings.game === "countries";
+    const pool = countriesGame ? COUNTRIES : CITIES.filter(POOLS[settings.pool].filter);
+    const cfg = { game: settings.game, timer: settings.timer, showCountry: !countriesGame && settings.showCountry };
+    beginGame(shuffle(pool).slice(0, settings.rounds), cfg, null);
   }
 
   function startChallenge() {
     const ch = pendingChallenge;
     if (!ch) return;
     clearChallenge();
-    beginGame(ch.cities, { timer: ch.timer, showCountry: ch.showCountry }, ch);
+    beginGame(ch.cities, { game: ch.game, timer: ch.timer, showCountry: ch.showCountry }, ch);
   }
 
   function beginGame(cities, cfg, challenge) {
@@ -285,8 +360,8 @@
   /** Show a city to find, clear the map and start the timer (state.cfg). */
   function showRoundPrompt(city, roundText, scoreText) {
     state.phase = "guessing";
-    el.targetName.textContent = cityName(city);
-    el.targetCountry.textContent = state.cfg.showCountry ? countryName(city) : "";
+    el.targetName.textContent = targetName(city);
+    el.targetCountry.textContent = state.cfg.showCountry && !countryMode() ? countryName(city) : "";
     el.roundLabel.textContent = roundText;
     el.scoreLabel.textContent = scoreText;
 
@@ -294,6 +369,7 @@
     overlay.actual = null;
     overlay.label = "";
     overlay.pins = [];
+    overlay.region = null;
     drawOverlay();
     resetZoom();
 
@@ -356,9 +432,9 @@
     state.resultShownAt = performance.now();
 
     const round = state.rounds[state.index];
-    const actual = [round.city.lon, round.city.lat];
     round.guess = overlay.guess;
-    round.km = round.guess ? distanceKm(round.guess, actual) : null;
+    const { actual, km } = measure(round.city, round.guess);
+    round.km = km;
     round.seconds = timedOut ? state.cfg.timer : (performance.now() - state.roundStart) / 1000;
     round.basePoints = pointsFor(round.km);
     round.factor = timeFactor(round.seconds, state.cfg.timer);
@@ -366,13 +442,25 @@
     state.score += round.points;
     el.prompt.classList.remove("grace");
 
-    overlay.actual = actual;
-    overlay.label = cityName(round.city);
-    drawOverlay();
-    zoomToPoints(round.guess ? [round.guess, actual] : [actual]);
+    if (countryMode()) {
+      // Outline the country; a guess outside it is linked to the nearest border point.
+      overlay.region = round.city.feature;
+      overlay.actual = actual;
+      overlay.label = "";
+      drawOverlay();
+      const [[x0, y0], [x1, y1]] = geoPath.bounds(round.city.feature);
+      zoomToPoints(round.guess ? [round.guess] : [], [[x0, y0], [x1, y1]]);
+    } else {
+      overlay.actual = actual;
+      overlay.label = cityName(round.city);
+      drawOverlay();
+      zoomToPoints(round.guess ? [round.guess, actual] : [actual]);
+    }
 
     if (!round.guess) {
       el.resultDistance.textContent = timedOut ? t("game.timeUp") : t("game.noGuess");
+    } else if (round.km === 0 && countryMode()) {
+      el.resultDistance.textContent = t("game.inside");
     } else if (round.km >= RULES.CUTOFF_KM) {
       el.resultDistance.textContent = t("game.tooFar", { km: formatKm(round.km) });
     } else {
@@ -393,7 +481,7 @@
     el.result.classList.remove("hidden");
     el.confirmBtn.classList.add("hidden");
     el.nextBtn.classList.remove("hidden");
-    el.nextBtn.textContent = state.index + 1 < state.rounds.length ? t("game.next") : t("game.results");
+    el.nextBtn.textContent = state.index + 1 < state.rounds.length ? t(countryMode() ? "game.nextCountry" : "game.next") : t("game.results");
     el.nextBtn.focus();
   }
 
@@ -430,6 +518,7 @@
       }
     }
     el.friendCol.classList.toggle("hidden", !ch);
+    el.targetCol.textContent = t(countryMode() ? "end.country" : "end.city");
     el.shareBtn.textContent = ch ? t("share.buttonBack") : t("share.button");
     el.shareBox.classList.add("hidden");
     el.shareStatus.textContent = "";
@@ -444,11 +533,13 @@
         return c;
       };
       td(String(i + 1));
-      const name = td(cityName(r.city) + " ");
-      const sub = document.createElement("span");
-      sub.className = "country-sub";
-      sub.textContent = countryName(r.city);
-      name.appendChild(sub);
+      const name = td(targetName(r.city) + " ");
+      if (!countryMode()) {
+        const sub = document.createElement("span");
+        sub.className = "country-sub";
+        sub.textContent = countryName(r.city);
+        name.appendChild(sub);
+      }
       td(r.km == null ? "—" : formatKm(r.km), "num");
       td(r.guess ? `${fmt1(r.seconds)} s` : "—", "num");
       td(String(r.points), r.points === 0 ? "num zero" : "num");
@@ -470,7 +561,7 @@
     cancelAnimationFrame(state.raf);
     state.phase = "setup";
     state.mode = "single";
-    overlay.guess = overlay.actual = null;
+    overlay.guess = overlay.actual = overlay.region = null;
     overlay.pins = [];
     drawOverlay();
     resetZoom();
@@ -502,8 +593,10 @@
   //   #challenge=1.<timer>.<hint 0|1>.<city indices>.<points per round>.<check>
   // Indices and points are base-36, joined with "-". <check> is a hash of the
   // cities' names, so a link made with different city data is rejected
-  // instead of silently showing other cities.
+  // instead of silently showing other cities. Countries games start with "c1"
+  // instead of "1" and index into COUNTRIES (hint is always 0).
   const CHALLENGE_VERSION = "1";
+  const CHALLENGE_VERSION_COUNTRIES = "c1";
   const TIMERS = [0, 15, 30, 60];
   const MAX_ROUNDS = 50;
 
@@ -519,11 +612,12 @@
 
   function encodeChallenge() {
     const cities = state.rounds.map((r) => r.city);
+    const list = countryMode() ? COUNTRIES : CITIES;
     return [
-      CHALLENGE_VERSION,
+      countryMode() ? CHALLENGE_VERSION_COUNTRIES : CHALLENGE_VERSION,
       state.cfg.timer,
       state.cfg.showCountry ? 1 : 0,
-      cities.map((c) => CITIES.indexOf(c).toString(36)).join("-"),
+      cities.map((c) => list.indexOf(c).toString(36)).join("-"),
       state.rounds.map((r) => r.points.toString(36)).join("-"),
       checksum(cities),
     ].join(".");
@@ -532,7 +626,9 @@
   /** Returns the decoded challenge, or null if the string is malformed or doesn't match our data. */
   function decodeChallenge(str) {
     const parts = String(str).split(".");
-    if (parts.length !== 6 || parts[0] !== CHALLENGE_VERSION) return null;
+    if (parts.length !== 6 || (parts[0] !== CHALLENGE_VERSION && parts[0] !== CHALLENGE_VERSION_COUNTRIES)) return null;
+    const game = parts[0] === CHALLENGE_VERSION_COUNTRIES ? "countries" : "cities";
+    const list = game === "countries" ? COUNTRIES : CITIES;
     const [, timerStr, hintStr, idxStr, ptsStr, check] = parts;
     const timer = Number(timerStr);
     if (!TIMERS.includes(timer) || (hintStr !== "0" && hintStr !== "1")) return null;
@@ -540,11 +636,11 @@
     const idx = idxStr.split("-").map(b36);
     const points = ptsStr.split("-").map(b36);
     if (!idx.length || idx.length > MAX_ROUNDS || points.length !== idx.length) return null;
-    if (idx.some((i) => !(i >= 0 && i < CITIES.length)) || new Set(idx).size !== idx.length) return null;
+    if (idx.some((i) => !(i >= 0 && i < list.length)) || new Set(idx).size !== idx.length) return null;
     if (points.some((p) => !(p >= 0 && p <= RULES.MAX_POINTS))) return null;
-    const cities = idx.map((i) => CITIES[i]);
+    const cities = idx.map((i) => list[i]);
     if (checksum(cities) !== check) return null;
-    return { timer, showCountry: hintStr === "1", cities, points, score: points.reduce((a, b) => a + b, 0) };
+    return { game, timer, showCountry: game === "cities" && hintStr === "1", cities, points, score: points.reduce((a, b) => a + b, 0) };
   }
 
   function challengeUrl() {
@@ -573,13 +669,9 @@
     el.challengeCard.classList.toggle("hidden", !ch && !challengeInvalid);
     el.challengePlay.classList.toggle("hidden", !ch);
     if (ch) {
-      el.challengeDesc.textContent = t("challenge.desc", {
+      el.challengeDesc.textContent = t(ch.game === "countries" ? "challenge.descCountries" : "challenge.desc", {
         score: fmt(ch.score),
-        details: [
-          t("summary.rounds", { n: ch.cities.length }),
-          ch.timer ? t("summary.perCity", { s: ch.timer }) : t("summary.noLimit"),
-          ch.showCountry ? t("summary.hint") : t("summary.noHint"),
-        ].join(" · "),
+        details: settingsDetails(ch.game, ch.cities.length, ch.timer, ch.showCountry),
       });
     } else if (challengeInvalid) {
       el.challengeDesc.textContent = t("challenge.invalid");
@@ -622,6 +714,17 @@
   }
 
   // ---------------------------------------------------------------- setup ui
+  /** "10 rounds · 30 s per city · country hint", for the given game settings. */
+  function settingsDetails(game, rounds, timer, showCountry) {
+    const countries = game === "countries";
+    const parts = [
+      t("summary.rounds", { n: rounds }),
+      timer ? t(countries ? "summary.perCountry" : "summary.perCity", { s: timer }) : t("summary.noLimit"),
+    ];
+    if (!countries) parts.push(showCountry ? t("summary.hint") : t("summary.noHint"));
+    return parts.join(" · ");
+  }
+
   function renderSetup() {
     renderChallenge();
     document.querySelectorAll(".segmented[data-setting]").forEach((group) => {
@@ -636,12 +739,12 @@
     el.poolNote.textContent = t("options.poolCount", { count });
     const best = store.best[bestKey()];
     el.bestLabel.textContent = best != null ? t("menu.best", { score: fmt(best) }) : "";
-    el.settingsSummary.textContent = [
-      t(POOLS[settings.pool].label),
-      t("summary.rounds", { n: settings.rounds }),
-      settings.timer ? t("summary.perCity", { s: settings.timer }) : t("summary.noLimit"),
-      settings.showCountry ? t("summary.hint") : t("summary.noHint"),
-    ].join(" · ");
+    const countries = settings.game === "countries";
+    el.poolField.classList.toggle("hidden", countries);
+    el.showCountryToggle.classList.toggle("hidden", countries);
+    el.modeNote.textContent = countries ? t("options.countriesNote", { count: COUNTRIES.length }) : "";
+    el.settingsSummary.textContent =
+      `${countries ? t("mode.countries") : t(POOLS[settings.pool].label)} · ${settingsDetails(settings.game, settings.rounds, settings.timer, settings.showCountry)}`;
   }
 
   document.querySelectorAll(".segmented[data-setting]").forEach((group) => {
@@ -649,7 +752,7 @@
       const b = e.target.closest("button");
       if (!b) return;
       const key = group.dataset.setting;
-      settings[key] = key === "pool" || key === "lang" ? b.dataset.value : Number(b.dataset.value);
+      settings[key] = key === "pool" || key === "lang" || key === "game" ? b.dataset.value : Number(b.dataset.value);
       store.settings = settings;
       saveStore();
       if (key === "lang") i18n.setLanguage(currentLang());

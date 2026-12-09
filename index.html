@@ -94,6 +94,15 @@
           </div>
 
           <div class="field">
+            <div class="field-label" data-i18n="options.mode"></div>
+            <div class="segmented" data-setting="game">
+              <button data-value="cities" data-i18n="mode.cities"></button>
+              <button data-value="countries" data-i18n="mode.countries"></button>
+            </div>
+            <div class="field-note" id="mode-note"></div>
+          </div>
+
+          <div class="field" id="pool-field">
             <div class="field-label" data-i18n="options.cities"></div>
             <div class="segmented" data-setting="pool">
               <button data-value="capitals" data-i18n="pool.capitals"></button>
@@ -131,7 +140,7 @@
             </div>
           </div>
 
-          <label class="toggle">
+          <label class="toggle" id="show-country-toggle">
             <input type="checkbox" id="show-country">
             <span data-i18n="options.showCountry"></span>
           </label>
@@ -257,7 +266,7 @@
           <table>
             <thead><tr>
               <th>#</th>
-              <th data-i18n="end.city"></th>
+              <th id="target-col" data-i18n="end.city"></th>
               <th class="num" data-i18n="end.distance"></th>
               <th class="num" data-i18n="end.time"></th>
               <th class="num" data-i18n="end.points"></th>
